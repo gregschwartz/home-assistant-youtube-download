@@ -72,3 +72,26 @@ update_ytdlp:
   description: >-
     Upgrade yt-dlp to the latest release now. This also happens on startup,
     daily, and after a download fails in a way an upgrade tends to fix.
+
+save_note:
+  name: Save to notes
+  description: >-
+    Send a YouTube or Instagram link to the notes service, which writes a note
+    with the transcript and the link. Needs the notes service URL set in the
+    integration's options.
+  fields:
+    url:
+      name: URL
+      description: A YouTube link or an Instagram post or reel link.
+      required: true
+      example: https://www.instagram.com/reel/Dge3jNHCLvl/
+      selector:
+        text:
+    ocr:
+      name: On-screen text
+      description: >-
+        Also read the text shown in the video. Leave unset to let the notes
+        service decide.
+      required: false
+      selector:
+        boolean:

@@ -8,13 +8,15 @@
           "preferred_folder": "Folder to pre-select for YouTube links",
           "instagram_folder": "Folder to pre-select for Instagram links",
           "max_download_mb": "Maximum download size (MB)",
-          "max_history": "Downloads to keep in the card"
+          "max_history": "Downloads to keep in the card",
+          "notes_url": "Notes service URL"
         },
         "data_description": {
           "preferred_folder": "Matched against folder names, case-insensitively. Leave blank to always choose manually.",
           "instagram_folder": "Matched against folder paths, case-insensitively; use a path like art/unsorted to be exact. Leave blank to always choose manually.",
           "max_download_mb": "Anything larger is abandoned part-way.",
-          "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts."
+          "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts.",
+          "notes_url": "Optional. Adds \"Save to notes\" for YouTube and Instagram links: the link is POSTed to this URL (for example http://my-mac.local:8791/clips), where a service you run turns it into a written note. Leave blank to hide it."
         }
       }
     },
@@ -30,13 +32,15 @@
           "preferred_folder": "Folder to pre-select for YouTube links",
           "instagram_folder": "Folder to pre-select for Instagram links",
           "max_download_mb": "Maximum download size (MB)",
-          "max_history": "Downloads to keep in the card"
+          "max_history": "Downloads to keep in the card",
+          "notes_url": "Notes service URL"
         },
         "data_description": {
           "preferred_folder": "Matched against folder names, case-insensitively. Leave blank to always choose manually.",
           "instagram_folder": "Matched against folder paths, case-insensitively; use a path like art/unsorted to be exact. Leave blank to always choose manually.",
           "max_download_mb": "Anything larger is abandoned part-way.",
-          "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts."
+          "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts.",
+          "notes_url": "Optional. Adds \"Save to notes\" for YouTube and Instagram links: the link is POSTed to this URL (for example http://my-mac.local:8791/clips), where a service you run turns it into a written note. Leave blank to hide it."
         }
       }
     }
@@ -87,6 +91,20 @@
     "update_ytdlp": {
       "name": "Update yt-dlp",
       "description": "Upgrade yt-dlp to the latest release now. This also happens on startup, daily, and after a download fails in a way an upgrade tends to fix."
+    },
+    "save_note": {
+      "name": "Save to notes",
+      "description": "Send a YouTube or Instagram link to the notes service, which writes a note with the transcript and the link. Needs the notes service URL set in the options.",
+      "fields": {
+        "url": {
+          "name": "URL",
+          "description": "A YouTube link or an Instagram post or reel link."
+        },
+        "ocr": {
+          "name": "On-screen text",
+          "description": "Also read the text shown in the video. Leave unset to let the notes service decide."
+        }
+      }
     }
   }
 }

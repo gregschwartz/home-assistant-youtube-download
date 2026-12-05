@@ -32,6 +32,9 @@ LOGIN_MESSAGE = (
 )
 
 
+NO_IMAGES_MESSAGE = "That Instagram post has no images (videos are skipped)"
+
+
 class InstagramError(Exception):
     """Raised when the post could not be inspected or fetched."""
 
@@ -45,6 +48,10 @@ class InstagramPost:
     username: str
     caption: str
     images: list[str]
+    # Videos are never downloaded, but a notes service can transcribe them, so
+    # a video-only post still has to be describable.
+    videos: int = 0
+    poster: str | None = None
 
 
 @dataclass
@@ -87,16 +94,18 @@ def post_from_info(info: dict[str, Any] | None, url: str) -> InstagramPost:
 
     A carousel is a playlist; a single post is the entry itself. Images have no
     formats (videos do) and carry the full-size picture as the last thumbnail.
+    A post of only videos comes back with no images rather than an error.
     """
     info = info or {}
-    entries = info.get("entries") or [info]
+    entries = [entry for entry in (info.get("entries") or [info]) if entry]
     images = [
         entry["thumbnails"][-1]["url"]
         for entry in entries
-        if entry and not entry.get("formats") and entry.get("thumbnails")
+        if not entry.get("formats") and entry.get("thumbnails")
     ]
-    if not images:
-        raise InstagramError("That Instagram post has no images (videos are skipped)")
+    videos = [entry for entry in entries if entry.get("formats")]
+    if not images and not videos:
+        raise InstagramError(NO_IMAGES_MESSAGE)
 
     return InstagramPost(
         url=url,
@@ -104,6 +113,10 @@ def post_from_info(info: dict[str, Any] | None, url: str) -> InstagramPost:
         username=info.get("channel") or info.get("uploader") or "",
         caption=info.get("description") or "",
         images=images,
+        videos=len(videos),
+        poster=next(
+            (v["thumbnails"][-1]["url"] for v in videos if v.get("thumbnails")), None
+        ),
     )
 
 
@@ -159,6 +172,8 @@ async def async_download_instagram(
     """
     # Re-read the post: preview URLs are signed and may have expired by now.
     post = await async_fetch_instagram_post(hass, url)
+    if not post.images:
+        raise InstagramError(NO_IMAGES_MESSAGE)
     count = len(post.images)
     saved: list[str] = []
     total = 0

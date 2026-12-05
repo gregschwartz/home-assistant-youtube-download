@@ -25,6 +25,7 @@ from .const import (
     SERVICE_DOWNLOAD_URL,
     SERVICE_LIST_MEDIA_FOLDERS,
     SERVICE_PREVIEW_URL,
+    SERVICE_SAVE_NOTE,
     SERVICE_UPDATE_YTDLP,
 )
 from .manager import DownloadError, DownloadManager
@@ -54,6 +55,10 @@ DOWNLOAD_URL_SCHEMA = vol.Schema(
 CANCEL_JOB_SCHEMA = vol.Schema({vol.Required("job_id"): cv.string})
 
 PREVIEW_URL_SCHEMA = vol.Schema({vol.Required("url"): cv.string})
+
+SAVE_NOTE_SCHEMA = vol.Schema(
+    {vol.Required("url"): cv.string, vol.Optional("ocr"): cv.boolean}
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -105,6 +110,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             SERVICE_CANCEL_JOB,
             SERVICE_LIST_MEDIA_FOLDERS,
             SERVICE_PREVIEW_URL,
+            SERVICE_SAVE_NOTE,
             SERVICE_UPDATE_YTDLP,
         ):
             hass.services.async_remove(DOMAIN, service)
@@ -198,6 +204,15 @@ def _async_register_services(hass: HomeAssistant) -> None:
         except DownloadError as err:
             raise ServiceValidationError(str(err)) from err
 
+    async def _save_note(call: ServiceCall) -> dict[str, Any]:
+        """Send a YouTube or Instagram link to the notes service."""
+        try:
+            return await _get_manager(hass).async_save_note(
+                call.data["url"], call.data.get("ocr")
+            )
+        except DownloadError as err:
+            raise ServiceValidationError(str(err)) from err
+
     async def _update_ytdlp(call: ServiceCall) -> dict[str, Any]:
         """Upgrade yt-dlp now."""
         previous, current = await _get_manager(hass).async_upgrade_ytdlp()
@@ -207,6 +222,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_UPDATE_YTDLP,
         _update_ytdlp,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SAVE_NOTE,
+        _save_note,
+        schema=SAVE_NOTE_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(

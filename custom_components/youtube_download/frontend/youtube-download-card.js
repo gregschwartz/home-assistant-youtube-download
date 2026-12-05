@@ -4,12 +4,14 @@
  * Paste a YouTube link, an Instagram post link or an image URL, check the
  * preview is the right thing, pick the media folder, hit Download. YouTube
  * links are saved as MP3, Instagram posts save every image in the post, images
- * are saved as-is. Everything runs over the Home Assistant websocket
- * connection, so no long-lived access token is needed.
+ * are saved as-is. With a notes service configured, "Save to notes" sends a
+ * YouTube or Instagram link there to be transcribed into a written note.
+ * Everything runs over the Home Assistant websocket connection, so no
+ * long-lived access token is needed.
  */
 
 const DOMAIN = "youtube_download";
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 
 const PREVIEW_DEBOUNCE_MS = 600;
 
@@ -131,6 +133,25 @@ const STYLES = `
     padding: 6px 10px; font-size: 0.85rem;
   }
 
+  button.outline {
+    background: transparent; color: var(--primary-color);
+    border: 1px solid var(--primary-color); padding: 9px 15px;
+  }
+  label.option {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px;
+    font-size: 0.9rem; cursor: pointer;
+  }
+  label.option input {
+    flex: 0 0 auto; margin: 0; width: 18px; height: 18px;
+    accent-color: var(--primary-color);
+  }
+  .notice {
+    margin-top: 12px; padding: 8px 12px; border-radius: 6px;
+    border-left: 3px solid var(--success-color, #43a047);
+    background: var(--secondary-background-color, #f5f5f5);
+    font-size: 0.9rem; overflow-wrap: anywhere;
+  }
+
   .error {
     margin-top: 12px; padding: 8px 12px; border-radius: 6px;
     background: rgba(219, 68, 55, 0.12); color: var(--error-color, #db4437);
@@ -197,6 +218,11 @@ class YouTubeDownloadCard extends HTMLElement {
     this._error = "";
     this._jobs = [];
     this._starting = false;
+    // "Save to notes": offered only when the integration has a notes service.
+    this._notes = false;
+    this._ocr = false;
+    this._sendingNote = false;
+    this._notice = "";
 
     this._previewTimer = null;
     this._previewToken = 0;
@@ -256,6 +282,7 @@ class YouTubeDownloadCard extends HTMLElement {
       const result = await this._call({ type: `${DOMAIN}/folders` });
       this._folders = result.folders || [];
       this._preferredFolder = result.preferred || null;
+      this._notes = Boolean(result.notes);
     } catch (err) {
       this._error = err.message || "Could not list media folders";
     }
@@ -307,6 +334,7 @@ class YouTubeDownloadCard extends HTMLElement {
     const token = ++this._previewToken;
     this._checking = true;
     this._error = "";
+    this._notice = "";
     this._render();
 
     let preview = null;
@@ -361,6 +389,46 @@ class YouTubeDownloadCard extends HTMLElement {
 
     this._starting = false;
     this._render();
+  }
+
+  async _saveNote() {
+    if (!this._preview || this._sendingNote) return;
+    const preview = this._preview;
+
+    this._sendingNote = true;
+    this._error = "";
+    this._notice = "";
+    this._render();
+
+    try {
+      await this._call({
+        type: `${DOMAIN}/save_note`,
+        url: preview.url || this._url.trim(),
+        // Only YouTube offers the choice; otherwise the service decides.
+        ocr: preview.kind === "youtube" ? this._ocr : null,
+      });
+      this._notice = `Sent to notes: ${preview.title}. It is being transcribed.`;
+      this._url = "";
+      this._filename = "";
+      this._preview = null;
+      this._folder = null;
+      this._pinnedFolder = null;
+      this._previewToken += 1;
+    } catch (err) {
+      this._error = err.message || "Could not send to notes";
+    }
+
+    this._sendingNote = false;
+    this._render();
+  }
+
+  // An Instagram post of only videos has nothing to download.
+  _downloadable() {
+    const preview = this._preview;
+    return (
+      Boolean(preview) &&
+      !(preview.kind === "instagram" && !(preview.images || []).length)
+    );
   }
 
   async _cancel(jobId) {
@@ -424,7 +492,11 @@ class YouTubeDownloadCard extends HTMLElement {
     const caret = focusedId ? active.selectionStart : null;
 
     const title = this._config.title || "Download to media";
-    const canDownload = Boolean(this._preview && this._folder && !this._starting);
+    const downloadable = this._downloadable();
+    const canDownload = Boolean(downloadable && this._folder && !this._starting);
+    const canNote = Boolean(
+      this._notes && this._preview && this._preview.kind !== "image"
+    );
 
     this._card.innerHTML = `
       <div class="header">
@@ -451,7 +523,7 @@ class YouTubeDownloadCard extends HTMLElement {
       ${this._previewHtml()}
 
       ${
-        this._preview
+        downloadable
           ? `<label class="field">
                <span>Filename${
                  this._preview.extension
@@ -468,13 +540,29 @@ class YouTubeDownloadCard extends HTMLElement {
           : ""
       }
 
-      <label class="field"><span>Destination folder</span></label>
-      ${this._foldersHtml()}
+      ${
+        !this._preview || downloadable
+          ? `<label class="field"><span>Destination folder</span></label>
+             ${this._foldersHtml()}`
+          : ""
+      }
 
       <div class="actions">
-        <button id="download" ${canDownload ? "" : "disabled"}>
-          ${this._starting ? "Starting…" : "Download"}
-        </button>
+        ${
+          !this._preview || downloadable
+            ? `<button id="download" ${canDownload ? "" : "disabled"}>
+                 ${this._starting ? "Starting…" : "Download"}
+               </button>`
+            : ""
+        }
+        ${
+          canNote
+            ? `<button id="note" class="${downloadable ? "outline" : ""}"
+                       ${this._sendingNote ? "disabled" : ""}>
+                 ${this._sendingNote ? "Sending…" : "Save to notes"}
+               </button>`
+            : ""
+        }
         ${
           this._jobs.some((job) => job.state !== "downloading")
             ? `<button id="clear" class="secondary">Clear finished</button>`
@@ -482,7 +570,21 @@ class YouTubeDownloadCard extends HTMLElement {
         }
       </div>
 
-      ${this._error ? `<div class="error">${escapeHtml(this._error)}</div>` : ""}
+      ${
+        canNote && this._preview.kind === "youtube"
+          ? `<label class="option">
+               <input id="ocr" type="checkbox" ${this._ocr ? "checked" : ""}>
+               <span>Include on-screen text in the note (slower)</span>
+             </label>`
+          : ""
+      }
+
+      ${
+        this._notice
+          ? `<div class="notice" role="status">${escapeHtml(this._notice)}</div>`
+          : ""
+      }
+      ${this._error ? `<div class="error" role="alert">${escapeHtml(this._error)}</div>` : ""}
 
       <div class="jobs" id="jobs">${this._jobsHtml()}</div>
     `;
@@ -516,13 +618,16 @@ class YouTubeDownloadCard extends HTMLElement {
     // A single-image post lays out like a plain image.
     const isImage =
       preview.kind === "image" || (preview.kind === "instagram" && !isGrid);
-    const source = isImage ? preview.image : preview.thumbnail;
+    // A video-only post has no image of its own, just the video's poster.
+    const source = (isImage ? preview.image : null) || preview.thumbnail;
     const kindIcon = { image: "mdi:image", instagram: "mdi:instagram" }[
       preview.kind
     ] || "mdi:youtube";
     const kindLabel =
       preview.kind === "instagram"
-        ? `Instagram · ${images.length} image${images.length === 1 ? "" : "s"}`
+        ? images.length
+          ? `Instagram · ${images.length} image${images.length === 1 ? "" : "s"}`
+          : "Instagram · video"
         : isImage
         ? "Image"
         : "YouTube → MP3";
@@ -718,6 +823,16 @@ class YouTubeDownloadCard extends HTMLElement {
     const download = this._card.querySelector("#download");
     if (download) download.addEventListener("click", () => this._download());
 
+    const note = this._card.querySelector("#note");
+    if (note) note.addEventListener("click", () => this._saveNote());
+
+    const ocr = this._card.querySelector("#ocr");
+    if (ocr) {
+      ocr.addEventListener("change", (event) => {
+        this._ocr = event.target.checked;
+      });
+    }
+
     const clear = this._card.querySelector("#clear");
     if (clear) clear.addEventListener("click", () => this._clearFinished());
 
@@ -809,7 +924,7 @@ window.customCards.push({
   type: "youtube-download-card",
   name: "YouTube Download",
   description:
-    "Paste a YouTube link, Instagram post (all images saved) or image URL, preview it, and save it to a media folder.",
+    "Paste a YouTube link, Instagram post (all images saved) or image URL, preview it, and save it to a media folder or send it to your notes.",
   preview: false,
   documentationURL:
     "https://github.com/gregschwartz/home-assistant-youtube-download",

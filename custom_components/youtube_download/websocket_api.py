@@ -12,7 +12,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .const import CONF_PREFERRED_FOLDER, DOMAIN
+from .const import CONF_NOTES_URL, CONF_PREFERRED_FOLDER, DOMAIN
 from .manager import DownloadError, DownloadJob, DownloadManager
 from .media_folders import async_list_media_folders, preferred_media_folder
 
@@ -27,6 +27,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_folders)
     websocket_api.async_register_command(hass, ws_preview)
     websocket_api.async_register_command(hass, ws_download)
+    websocket_api.async_register_command(hass, ws_save_note)
     websocket_api.async_register_command(hass, ws_cancel)
     websocket_api.async_register_command(hass, ws_clear_finished)
     websocket_api.async_register_command(hass, ws_subscribe)
@@ -59,6 +60,8 @@ async def ws_folders(
             "preferred": preferred_media_folder(
                 folders, manager.options[CONF_PREFERRED_FOLDER]
             ),
+            # Whether the card should offer "Save to notes".
+            "notes": bool(manager.options[CONF_NOTES_URL]),
         },
     )
 
@@ -113,6 +116,33 @@ async def ws_download(
         return
 
     connection.send_result(msg["id"], {"job_id": job.id})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save_note",
+        vol.Required("url"): str,
+        vol.Optional("ocr"): vol.Any(bool, None),
+    }
+)
+@websocket_api.async_response
+async def ws_save_note(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send a link to the notes service."""
+    manager = _get_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", NOT_LOADED)
+        return
+
+    try:
+        answer = await manager.async_save_note(msg["url"], msg.get("ocr"))
+    except DownloadError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+
+    connection.send_result(msg["id"], answer)
 
 
 @websocket_api.require_admin

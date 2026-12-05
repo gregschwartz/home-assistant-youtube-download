@@ -12,6 +12,7 @@ CONF_PREFERRED_FOLDER: Final = "preferred_folder"
 CONF_MAX_DOWNLOAD_MB: Final = "max_download_mb"
 CONF_MAX_HISTORY: Final = "max_history"
 CONF_INSTAGRAM_FOLDER: Final = "instagram_folder"
+CONF_NOTES_URL: Final = "notes_url"
 
 # Defaults
 #
@@ -23,6 +24,8 @@ DEFAULT_PREFERRED_FOLDER: Final = "meditations/morning"
 # Relative on purpose: a bare "unsorted" would also match
 # art/holidays/Christmas/unsorted, which sorts earlier and would win.
 DEFAULT_INSTAGRAM_FOLDER: Final = "art/unsorted"
+# Blank turns "Save to notes" off: the notes service is something you run yourself.
+DEFAULT_NOTES_URL: Final = ""
 DEFAULT_MAX_DOWNLOAD_MB: Final = 500
 DEFAULT_MAX_HISTORY: Final = 20
 
@@ -57,6 +60,7 @@ SERVICE_CANCEL_JOB: Final = "cancel_job"
 SERVICE_LIST_MEDIA_FOLDERS: Final = "list_media_folders"
 SERVICE_PREVIEW_URL: Final = "preview_url"
 SERVICE_UPDATE_YTDLP: Final = "update_ytdlp"
+SERVICE_SAVE_NOTE: Final = "save_note"
 
 # Events
 EVENT_DOWNLOAD_COMPLETED: Final = f"{DOMAIN}_download_completed"

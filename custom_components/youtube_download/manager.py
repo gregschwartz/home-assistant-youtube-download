@@ -21,10 +21,12 @@ from .const import (
     CONF_INSTAGRAM_FOLDER,
     CONF_MAX_DOWNLOAD_MB,
     CONF_MAX_HISTORY,
+    CONF_NOTES_URL,
     CONF_PREFERRED_FOLDER,
     DEFAULT_INSTAGRAM_FOLDER,
     DEFAULT_MAX_DOWNLOAD_MB,
     DEFAULT_MAX_HISTORY,
+    DEFAULT_NOTES_URL,
     DEFAULT_PREFERRED_FOLDER,
     EVENT_DOWNLOAD_COMPLETED,
     EVENT_DOWNLOAD_FAILED,
@@ -51,6 +53,7 @@ from .images import (
     looks_like_image_url,
 )
 from .instagram import (
+    NO_IMAGES_MESSAGE,
     InstagramError,
     async_download_instagram,
     async_fetch_instagram_post,
@@ -64,6 +67,7 @@ from .media_folders import (
     resolve_media_folder,
     suggest_folder_for_title,
 )
+from .notes import NotesError, async_send_to_notes
 from .updater import is_stale_error, upgrade
 from .youtube import (
     YouTubeError,
@@ -175,6 +179,7 @@ class DownloadManager:
                 CONF_MAX_DOWNLOAD_MB, DEFAULT_MAX_DOWNLOAD_MB
             ),
             CONF_MAX_HISTORY: data.get(CONF_MAX_HISTORY, DEFAULT_MAX_HISTORY),
+            CONF_NOTES_URL: (data.get(CONF_NOTES_URL) or DEFAULT_NOTES_URL).strip(),
         }
 
     @property
@@ -275,6 +280,29 @@ class DownloadManager:
             if len(caption) > CAPTION_LENGTH:
                 caption = caption[: CAPTION_LENGTH - 1].rstrip() + "\u2026"
             count = len(post.images)
+            if not count:
+                # Nothing to download, but the notes service can transcribe it.
+                if not self.options[CONF_NOTES_URL]:
+                    raise DownloadError(NO_IMAGES_MESSAGE)
+                return {
+                    "kind": KIND_INSTAGRAM,
+                    "url": post.url,
+                    "title": f"@{post.username}",
+                    "subtitle": " \u00b7 ".join(
+                        part
+                        for part in (
+                            f"{post.videos} video{'' if post.videos == 1 else 's'}",
+                            caption,
+                        )
+                        if part
+                    ),
+                    "thumbnail": post.poster,
+                    "image": None,
+                    "images": [],
+                    "extension": "",
+                    "suggested_filename": "",
+                    "suggested_folder": None,
+                }
             return {
                 "kind": KIND_INSTAGRAM,
                 "url": post.url,
@@ -321,6 +349,26 @@ class DownloadManager:
             # No default on purpose: pick where the picture goes.
             "suggested_folder": None,
         }
+
+    # -- notes -------------------------------------------------------------
+
+    async def async_save_note(self, url: str, ocr: bool | None = None) -> dict[str, Any]:
+        """Send a YouTube or Instagram link to the notes service for transcribing.
+
+        ``ocr`` asks for the on-screen text too; None leaves it to the service.
+        """
+        endpoint = self.options[CONF_NOTES_URL]
+        if not endpoint:
+            raise DownloadError(
+                "No notes service is set up; add its URL in the integration's options"
+            )
+        url = normalize_instagram_url(normalize_youtube_ref(url))
+        if self.classify(url) == KIND_IMAGE:
+            raise DownloadError("Only YouTube and Instagram links can be saved to notes")
+        try:
+            return await async_send_to_notes(self.hass, endpoint, url, ocr)
+        except NotesError as err:
+            raise DownloadError(str(err)) from err
 
     # -- yt-dlp ------------------------------------------------------------
 

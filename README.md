@@ -17,6 +17,9 @@ or whatever else you're filing into Home Assistant's media directories.
   are skipped), and pre-select your unsorted folder.
 - **Image URLs** are saved as-is, and pre-select nothing — you choose where each
   picture goes.
+- **Save to notes** (optional) sends a YouTube or Instagram link, reels
+  included, to a notes service you run, which writes a note with the transcript
+  and the link. See [Save to notes](#save-to-notes).
 
 Everything lands inside Home Assistant's configured media directories. Nothing
 else on disk is writable from the card.
@@ -51,6 +54,7 @@ Copy `custom_components/youtube_download/` into your Home Assistant
    - **Maximum download size (MB)** — default 500.
    - **Downloads to keep in the card** — default 20. The list is in-memory only
      and starts empty after a restart.
+   - **Notes service URL** — blank by default, which hides "Save to notes".
 3. Add the card to a dashboard: **Edit dashboard → Add card → YouTube Download**.
 
 The card's JavaScript resource is registered automatically on storage-mode
@@ -100,6 +104,26 @@ an Instagram post's default name is `<username> <post id>`. A name already in
 use gets ` (2)`, ` (3)` and so on appended, so re-downloading something never
 silently replaces the copy you already have.
 
+## Save to notes
+
+Transcribing speech and reading on-screen text need more machine than Home
+Assistant usually runs on, so that work is not done here. Set **Notes service
+URL** and the card grows a "Save to notes" button for YouTube and Instagram
+links; pressing it POSTs
+
+```json
+{"url": "https://www.instagram.com/p/Dge3jNHCLvl/", "ocr": null}
+```
+
+to that URL and shows whether the service took it. `ocr` is `true` or `false`
+when the card's "Include on-screen text" box was offered (YouTube), `null`
+otherwise. Any service that accepts that request and answers with JSON works.
+With a notes service set, an Instagram post made only of videos can be
+previewed too (there is still nothing to download from it).
+
+To send links from a phone's share sheet, call `youtube_download.save_note`
+from the Home Assistant app's Shortcuts action.
+
 ## Services
 
 Everything the card does is also available as a service.
@@ -138,6 +162,18 @@ action: youtube_download.preview_url
 data:
   url: dQw4w9WgXcQ
 response_variable: preview   # preview.title
+```
+
+### `youtube_download.save_note`
+
+Sends a link to the notes service. Takes `url` and optionally `ocr`
+(`true`/`false`: also read the text shown in the video; unset lets the service
+decide). Returns the service's answer.
+
+```yaml
+action: youtube_download.save_note
+data:
+  url: https://www.instagram.com/reel/Dge3jNHCLvl/
 ```
 
 ### `youtube_download.list_media_folders`

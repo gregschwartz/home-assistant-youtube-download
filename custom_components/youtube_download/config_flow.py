@@ -17,10 +17,12 @@ from .const import (
     CONF_INSTAGRAM_FOLDER,
     CONF_MAX_DOWNLOAD_MB,
     CONF_MAX_HISTORY,
+    CONF_NOTES_URL,
     CONF_PREFERRED_FOLDER,
     DEFAULT_INSTAGRAM_FOLDER,
     DEFAULT_MAX_DOWNLOAD_MB,
     DEFAULT_MAX_HISTORY,
+    DEFAULT_NOTES_URL,
     DEFAULT_PREFERRED_FOLDER,
     DOMAIN,
 )
@@ -54,6 +56,16 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                     min=1, max=100, mode=selector.NumberSelectorMode.BOX
                 )
             ),
+            # suggested_value rather than default, so the field can be emptied
+            # again (a default would be put back on every save).
+            vol.Optional(
+                CONF_NOTES_URL,
+                description={
+                    "suggested_value": defaults.get(CONF_NOTES_URL, DEFAULT_NOTES_URL)
+                },
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.URL)
+            ),
         }
     )
 
@@ -71,6 +83,7 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
             user_input.get(CONF_MAX_DOWNLOAD_MB, DEFAULT_MAX_DOWNLOAD_MB)
         ),
         CONF_MAX_HISTORY: int(user_input.get(CONF_MAX_HISTORY, DEFAULT_MAX_HISTORY)),
+        CONF_NOTES_URL: (user_input.get(CONF_NOTES_URL) or "").strip(),
     }
 
 

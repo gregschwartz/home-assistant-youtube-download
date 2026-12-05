@@ -104,6 +104,7 @@ media_folders = _load("media_folders")
 manager = _load("manager")
 youtube = _load("youtube")
 instagram = _load("instagram")
+notes = _load("notes")
 images = _load("images")
 updater = _load("updater")
 
@@ -862,13 +863,33 @@ def test_post_from_mixed_carousel_skips_videos():
     assert instagram.post_from_info(info, POST).images == ["a", "c"]
 
 
-@pytest.mark.parametrize(
-    "info",
-    [None, {**META, **VIDEO}, {"_type": "playlist", **META, "entries": [VIDEO]}],
-)
-def test_post_without_images_is_an_error(info):
+@pytest.mark.parametrize("info", [None, {**META}, {"_type": "playlist", **META, "entries": [None]}])
+def test_post_without_anything_is_an_error(info):
     with pytest.raises(instagram.InstagramError, match="no images"):
         instagram.post_from_info(info, POST)
+
+
+@pytest.mark.parametrize(
+    "info",
+    [{**META, **VIDEO}, {"_type": "playlist", **META, "entries": [VIDEO]}],
+)
+def test_video_only_post_is_described_not_rejected(info):
+    # Nothing to download, but the notes service can still transcribe it.
+    post = instagram.post_from_info(info, POST)
+
+    assert (post.images, post.videos, post.poster) == ([], 1, "poster")
+
+
+def test_downloading_a_video_only_post_is_an_error(monkeypatch):
+    async def fetch(hass, url):
+        return instagram.InstagramPost(url, "c", "u", "", [], videos=1)
+
+    monkeypatch.setattr(instagram, "async_fetch_instagram_post", fetch)
+
+    with pytest.raises(instagram.InstagramError, match="no images"):
+        asyncio.run(
+            instagram.async_download_instagram(_FakeHass(), POST, "/tmp", stem="s", max_bytes=10)
+        )
 
 
 def test_fetch_turns_any_extractor_failure_into_instagram_error(monkeypatch):
@@ -1093,3 +1114,105 @@ def test_instagram_preview_subtitle_without_caption(monkeypatch):
 
     assert preview["subtitle"] == "1 image"
     assert preview["suggested_folder"] is None
+
+
+# -- notes ----------------------------------------------------------------
+
+
+def _notes_manager(notes_url: str = "http://mini:8791/clips"):
+    entry = types.SimpleNamespace(entry_id="e", data={}, options={"notes_url": notes_url})
+    return manager.DownloadManager(_FakeHass(), entry)
+
+
+def test_instagram_video_preview_needs_the_notes_service(monkeypatch):
+    async def list_folders(hass):
+        return []
+
+    async def fetch(hass, url):
+        return instagram.InstagramPost(url, "c", "u", "A reel", [], videos=1, poster="https://cdn/p.jpg")
+
+    monkeypatch.setattr(manager, "async_list_media_folders", list_folders)
+    monkeypatch.setattr(manager, "async_fetch_instagram_post", fetch)
+
+    with pytest.raises(manager.DownloadError, match="no images"):
+        asyncio.run(_notes_manager("").async_preview(POST))
+
+    assert asyncio.run(_notes_manager().async_preview(POST)) == {
+        "kind": "instagram", "url": POST, "title": "@u", "subtitle": "1 video \u00b7 A reel",
+        "thumbnail": "https://cdn/p.jpg", "image": None, "images": [],
+        "extension": "", "suggested_filename": "", "suggested_folder": None,
+    }
+
+
+def test_save_note_sends_the_cleaned_link(monkeypatch):
+    sent = []
+
+    async def send(hass, endpoint, url, ocr):
+        sent.append((endpoint, url, ocr))
+        return {"id": "1"}
+
+    monkeypatch.setattr(manager, "async_send_to_notes", send)
+    mgr = _notes_manager(" http://mini:8791/clips ")
+
+    assert asyncio.run(mgr.async_save_note("https://www.instagram.com/reel/Dge3jNHCLvl/?igsh=x")) == {"id": "1"}
+    asyncio.run(mgr.async_save_note("https://youtu.be/JdachuM5sYI?si=abc", ocr=True))
+
+    assert sent == [
+        ("http://mini:8791/clips", POST, None),
+        ("http://mini:8791/clips", "https://www.youtube.com/watch?v=JdachuM5sYI", True),
+    ]
+
+
+def test_save_note_needs_a_service_and_a_video_link():
+    with pytest.raises(manager.DownloadError, match="No notes service"):
+        asyncio.run(_notes_manager("").async_save_note(POST))
+    with pytest.raises(manager.DownloadError, match="YouTube and Instagram"):
+        asyncio.run(_notes_manager().async_save_note("https://example.com/a.jpg"))
+
+
+def test_save_note_reports_an_unreachable_service(monkeypatch):
+    async def send(hass, endpoint, url, ocr):
+        raise notes.NotesError("Could not reach the notes service: refused")
+
+    monkeypatch.setattr(manager, "async_send_to_notes", send)
+
+    with pytest.raises(manager.DownloadError, match="Could not reach"):
+        asyncio.run(_notes_manager().async_save_note(POST))
+
+
+class _NotesResponse:
+    def __init__(self, status: int, body) -> None:
+        self.status, self._body = status, body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, content_type=None):
+        return self._body
+
+
+def _notes_session(monkeypatch, response, posted: list):
+    session = types.SimpleNamespace(
+        post=lambda endpoint, json, timeout: posted.append((endpoint, json)) or response
+    )
+    monkeypatch.setattr(notes, "async_get_clientsession", lambda hass: session)
+
+
+def test_send_to_notes_posts_the_link(monkeypatch):
+    posted = []
+    _notes_session(monkeypatch, _NotesResponse(202, {"id": "1", "state": "queued"}), posted)
+
+    answer = asyncio.run(notes.async_send_to_notes(_FakeHass(), "http://mini/clips", POST, None))
+
+    assert answer == {"id": "1", "state": "queued"}
+    assert posted == [("http://mini/clips", {"url": POST, "ocr": None})]
+
+
+def test_send_to_notes_turns_a_refusal_into_an_error(monkeypatch):
+    _notes_session(monkeypatch, _NotesResponse(422, {}), [])
+
+    with pytest.raises(notes.NotesError, match="422"):
+        asyncio.run(notes.async_send_to_notes(_FakeHass(), "http://mini/clips", POST, True))
