@@ -141,6 +141,7 @@ def test_sanitize_filename_uses_fallback():
         ("https://example.com/photos/holiday%20snap.png", "holiday snap"),
         ("https://example.com/", "download"),
         ("https://example.com/a/b/c", "c"),
+        ("https://www.instagram.com/p/Dge3jNHCLvl/", "Dge3jNHCLvl"),
     ],
 )
 def test_stem_from_url(url, expected):

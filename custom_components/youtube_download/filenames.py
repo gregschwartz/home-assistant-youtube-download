@@ -30,7 +30,8 @@ def stem_from_url(url: str, *, fallback: str = "download") -> str:
     except ValueError:
         return fallback
 
-    base = os.path.basename(unquote(path))
+    # Post URLs end in a slash (instagram.com/p/<id>/); the id is still the name.
+    base = os.path.basename(unquote(path).rstrip("/"))
     stem = os.path.splitext(base)[0]
     return sanitize_filename(stem, fallback=fallback)
 
