@@ -18,9 +18,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_INSTAGRAM_FOLDER,
     CONF_MAX_DOWNLOAD_MB,
     CONF_MAX_HISTORY,
     CONF_PREFERRED_FOLDER,
+    DEFAULT_INSTAGRAM_FOLDER,
     DEFAULT_MAX_DOWNLOAD_MB,
     DEFAULT_MAX_HISTORY,
     DEFAULT_PREFERRED_FOLDER,
@@ -28,22 +30,37 @@ from .const import (
     EVENT_DOWNLOAD_FAILED,
     FINISHED_STATES,
     KIND_IMAGE,
+    KIND_INSTAGRAM,
     KIND_YOUTUBE,
     STATE_CANCELLED,
     STATE_COMPLETED,
     STATE_DOWNLOADING,
     STATE_FAILED,
 )
-from .filenames import human_duration, human_size, sanitize_filename, stem_from_url
+from .filenames import (
+    extension_from_url,
+    human_duration,
+    human_size,
+    sanitize_filename,
+    stem_from_url,
+)
 from .images import (
     ImageError,
     async_download_image,
     async_preview_image,
     looks_like_image_url,
 )
+from .instagram import (
+    InstagramError,
+    async_download_instagram,
+    async_fetch_instagram_post,
+    is_instagram_url,
+    normalize_instagram_url,
+)
 from .media_folders import (
     MediaFolderError,
     async_list_media_folders,
+    preferred_media_folder,
     resolve_media_folder,
     suggest_folder_for_title,
 )
@@ -60,6 +77,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Progress pushes are cheap but not free; only send when the bar would move.
 PROGRESS_STEP = 0.02
+
+CAPTION_LENGTH = 80
 
 
 class DownloadError(Exception):
@@ -80,6 +99,8 @@ class DownloadJob:
     message: str = ""
     error: str | None = None
     path: str | None = None
+    # Every file the job saved; ``path`` is the first of them.
+    paths: list[str] = field(default_factory=list)
     filename: str | None = None
     size: int | None = None
     size_display: str = ""
@@ -147,6 +168,9 @@ class DownloadManager:
             CONF_PREFERRED_FOLDER: data.get(
                 CONF_PREFERRED_FOLDER, DEFAULT_PREFERRED_FOLDER
             ),
+            CONF_INSTAGRAM_FOLDER: data.get(
+                CONF_INSTAGRAM_FOLDER, DEFAULT_INSTAGRAM_FOLDER
+            ),
             CONF_MAX_DOWNLOAD_MB: data.get(
                 CONF_MAX_DOWNLOAD_MB, DEFAULT_MAX_DOWNLOAD_MB
             ),
@@ -199,10 +223,12 @@ class DownloadManager:
         url = (url or "").strip()
         if is_youtube_url(url):
             return KIND_YOUTUBE
+        if is_instagram_url(url):
+            return KIND_INSTAGRAM
         if looks_like_image_url(url):
             return KIND_IMAGE
         raise DownloadError(
-            "That does not look like a YouTube link or an http(s) image URL"
+            "That does not look like a YouTube or Instagram link or an http(s) image URL"
         )
 
     async def async_preview(self, url: str) -> dict[str, Any]:
@@ -211,7 +237,7 @@ class DownloadManager:
         Also returns the folder to pre-select: the preferred one for a video,
         and deliberately nothing for an image so a destination must be chosen.
         """
-        url = normalize_youtube_ref(url)
+        url = normalize_instagram_url(normalize_youtube_ref(url))
         kind = self.classify(url)
         folders = await async_list_media_folders(self.hass)
 
@@ -236,6 +262,40 @@ class DownloadManager:
                 "suggested_filename": sanitize_filename(preview.title),
                 "suggested_folder": suggest_folder_for_title(
                     folders, preview.title, self.options[CONF_PREFERRED_FOLDER]
+                ),
+            }
+
+        if kind == KIND_INSTAGRAM:
+            try:
+                post = await async_fetch_instagram_post(self.hass, url)
+            except InstagramError as err:
+                raise DownloadError(str(err)) from err
+
+            caption = " ".join(post.caption.split())
+            if len(caption) > CAPTION_LENGTH:
+                caption = caption[: CAPTION_LENGTH - 1].rstrip() + "\u2026"
+            count = len(post.images)
+            return {
+                "kind": KIND_INSTAGRAM,
+                "url": post.url,
+                "title": f"@{post.username}",
+                "subtitle": " \u00b7 ".join(
+                    part
+                    for part in (
+                        f"{count} image{'' if count == 1 else 's'}",
+                        caption,
+                    )
+                    if part
+                ),
+                "thumbnail": None,
+                "image": post.images[0],
+                "images": post.images,
+                "extension": extension_from_url(post.images[0]),
+                "suggested_filename": sanitize_filename(
+                    f"{post.username} {post.shortcode}"
+                ),
+                "suggested_folder": preferred_media_folder(
+                    folders, self.options[CONF_INSTAGRAM_FOLDER]
                 ),
             }
 
@@ -295,7 +355,7 @@ class DownloadManager:
         self, url: str, *, folder: str, filename: str | None = None
     ) -> DownloadJob:
         """Validate the request, create a job, and run it in the background."""
-        url = normalize_youtube_ref(url)
+        url = normalize_instagram_url(normalize_youtube_ref(url))
         kind = self.classify(url)
 
         try:
@@ -387,7 +447,12 @@ class DownloadManager:
         """Return a thread-safe progress hook for the downloaders."""
         last = 0.0
 
-        def _report(fraction: float, downloaded: int, total: int | None) -> None:
+        def _report(
+            fraction: float,
+            downloaded: int,
+            total: int | None,
+            message: str | None = None,
+        ) -> None:
             nonlocal last
             if fraction - last < PROGRESS_STEP and fraction < 1.0:
                 return
@@ -396,7 +461,7 @@ class DownloadManager:
             def _apply() -> None:
                 job.progress = fraction
                 job.size = downloaded
-                job.message = (
+                job.message = message or (
                     f"{human_size(downloaded)} of {human_size(total)}"
                     if total
                     else human_size(downloaded)
@@ -409,22 +474,30 @@ class DownloadManager:
 
     async def _async_fetch(
         self, job: DownloadJob, stem: str, destination: str
-    ) -> tuple[str, int]:
-        """Download the job's URL once; returns (path, size)."""
-        if job.kind != KIND_YOUTUBE:
+    ) -> tuple[list[str], int]:
+        """Download the job's URL once; returns (paths, size)."""
+        if job.kind == KIND_IMAGE:
             result = await self._async_download(async_download_image, job, stem, destination)
-            return result.path, result.bytes_downloaded
+            return [result.path], result.bytes_downloaded
+
+        # Instagram runs on yt-dlp too, so an upgrade must wait for it as well.
+        download = (
+            async_download_instagram
+            if job.kind == KIND_INSTAGRAM
+            else async_download_youtube
+        )
 
         async with self._ytdlp_lock:  # wait out an in-flight upgrade
             self._inflight += 1
             self._idle.clear()
         try:
-            result = await self._async_download(async_download_youtube, job, stem, destination)
+            result = await self._async_download(download, job, stem, destination)
         finally:
             self._inflight -= 1
             if not self._inflight:
                 self._idle.set()
-        return result.path, result.bytes_downloaded
+        paths = result.paths if job.kind == KIND_INSTAGRAM else [result.path]
+        return paths, result.bytes_downloaded
 
     async def _async_download(
         self, download: Callable[..., Any], job: DownloadJob, stem: str, destination: str
@@ -444,7 +517,7 @@ class DownloadManager:
         try:
             try:
                 used = self.ytdlp_version
-                path, size = await self._async_fetch(job, stem, destination)
+                paths, size = await self._async_fetch(job, stem, destination)
             except Exception as err:  # noqa: BLE001 - every failure gets one retry
                 if job.cancel_event.is_set():
                     raise
@@ -463,11 +536,11 @@ class DownloadManager:
                 self._notify(job)
                 if not (new and new != used):
                     await asyncio.sleep(RETRY_DELAY)
-                path, size = await self._async_fetch(job, stem, destination)
+                paths, size = await self._async_fetch(job, stem, destination)
         except asyncio.CancelledError:
             self._finish(job, STATE_CANCELLED, "Cancelled")
             raise
-        except (YouTubeError, ImageError) as err:
+        except (YouTubeError, ImageError, InstagramError) as err:
             if job.cancel_event.is_set():
                 self._finish(job, STATE_CANCELLED, "Cancelled")
             else:
@@ -478,12 +551,17 @@ class DownloadManager:
             self._finish(job, STATE_FAILED, str(err))
             return
 
-        job.path = path
-        job.filename = os.path.basename(path)
+        job.paths = paths
+        job.path = paths[0]
+        job.filename = os.path.basename(paths[0]) if len(paths) == 1 else None
         job.size = size
         job.size_display = human_size(size)
         job.progress = 1.0
-        self._finish(job, STATE_COMPLETED, f"Saved as {job.filename}")
+        self._finish(
+            job,
+            STATE_COMPLETED,
+            f"Saved as {job.filename}" if job.filename else f"Saved {len(paths)} images",
+        )
 
     @callback
     def _finish(self, job: DownloadJob, state: str, message: str) -> None:

@@ -1,12 +1,14 @@
 download_url:
   name: Download URL
   description: >-
-    Download a YouTube video as MP3, or an image, into one of Home Assistant's
-    media folders.
+    Download a YouTube video as MP3, an Instagram post's images (videos are
+    skipped), or an image, into one of Home Assistant's media folders.
   fields:
     url:
       name: URL
-      description: A YouTube link, or a direct http(s) URL to an image.
+      description: >-
+        A YouTube link, an Instagram post link (every image is saved), or a
+        direct http(s) URL to an image.
       required: true
       example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
       selector:
@@ -52,11 +54,14 @@ preview_url:
   name: Preview URL
   description: >-
     Return a YouTube video's or playlist's title, uploader and thumbnail (or an
-    image URL's details) without downloading. Accepts bare video/playlist IDs.
+    Instagram post's images, or an image URL's details) without downloading.
+    Accepts bare video/playlist IDs.
   fields:
     url:
       name: URL
-      description: A YouTube link, video ID, playlist ID, or image URL.
+      description: >-
+        A YouTube link, video ID, playlist ID, Instagram post link, or image
+        URL.
       required: true
       example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
       selector:

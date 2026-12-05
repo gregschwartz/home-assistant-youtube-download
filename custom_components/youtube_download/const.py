@@ -11,6 +11,7 @@ FRONTEND_FILENAME: Final = "youtube-download-card.js"
 CONF_PREFERRED_FOLDER: Final = "preferred_folder"
 CONF_MAX_DOWNLOAD_MB: Final = "max_download_mb"
 CONF_MAX_HISTORY: Final = "max_history"
+CONF_INSTAGRAM_FOLDER: Final = "instagram_folder"
 
 # Defaults
 #
@@ -19,6 +20,9 @@ CONF_MAX_HISTORY: Final = "max_history"
 # relative path first, so a nested folder can be named exactly. Images
 # deliberately pre-select nothing.
 DEFAULT_PREFERRED_FOLDER: Final = "meditations/morning"
+# Relative on purpose: a bare "unsorted" would also match
+# art/holidays/Christmas/unsorted, which sorts earlier and would win.
+DEFAULT_INSTAGRAM_FOLDER: Final = "art/unsorted"
 DEFAULT_MAX_DOWNLOAD_MB: Final = 500
 DEFAULT_MAX_HISTORY: Final = 20
 
@@ -45,6 +49,7 @@ FINISHED_STATES: Final = (STATE_COMPLETED, STATE_FAILED, STATE_CANCELLED)
 # Kinds of URL the card can handle
 KIND_YOUTUBE: Final = "youtube"
 KIND_IMAGE: Final = "image"
+KIND_INSTAGRAM: Final = "instagram"
 
 # Services
 SERVICE_DOWNLOAD_URL: Final = "download_url"
@@ -65,6 +70,14 @@ YOUTUBE_HOSTS: Final = (
     "music.youtube.com",
     "youtu.be",
     "www.youtu.be",
+)
+
+INSTAGRAM_HOSTS: Final = (
+    "instagram.com",
+    "www.instagram.com",
+    "m.instagram.com",
+    "instagr.am",
+    "www.instagr.am",
 )
 
 # Image content types the downloader accepts, mapped to the extension used when

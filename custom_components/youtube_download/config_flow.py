@@ -14,9 +14,11 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_INSTAGRAM_FOLDER,
     CONF_MAX_DOWNLOAD_MB,
     CONF_MAX_HISTORY,
     CONF_PREFERRED_FOLDER,
+    DEFAULT_INSTAGRAM_FOLDER,
     DEFAULT_MAX_DOWNLOAD_MB,
     DEFAULT_MAX_HISTORY,
     DEFAULT_PREFERRED_FOLDER,
@@ -31,6 +33,10 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 CONF_PREFERRED_FOLDER,
                 default=defaults.get(CONF_PREFERRED_FOLDER, DEFAULT_PREFERRED_FOLDER),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_INSTAGRAM_FOLDER,
+                default=defaults.get(CONF_INSTAGRAM_FOLDER, DEFAULT_INSTAGRAM_FOLDER),
             ): selector.TextSelector(),
             vol.Optional(
                 CONF_MAX_DOWNLOAD_MB,
@@ -57,6 +63,9 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     return {
         CONF_PREFERRED_FOLDER: (
             user_input.get(CONF_PREFERRED_FOLDER) or ""
+        ).strip(),
+        CONF_INSTAGRAM_FOLDER: (
+            user_input.get(CONF_INSTAGRAM_FOLDER) or ""
         ).strip(),
         CONF_MAX_DOWNLOAD_MB: int(
             user_input.get(CONF_MAX_DOWNLOAD_MB, DEFAULT_MAX_DOWNLOAD_MB)

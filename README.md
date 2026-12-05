@@ -1,7 +1,7 @@
 # YouTube Download for Home Assistant
 
-Paste a YouTube link or an image URL into a Lovelace card, check the preview is
-the right thing, pick a folder, hit Download.
+Paste a YouTube link, an Instagram post link or an image URL into a Lovelace
+card, check the preview is the right thing, pick a folder, hit Download.
 
 I built this for two things: pulling down YouTube meditations as MP3s onto my
 meditation-app media source, and saving art from around the web onto the
@@ -13,6 +13,8 @@ or whatever else you're filing into Home Assistant's media directories.
 
 - **YouTube links** are saved as MP3 (yt-dlp grabs the best audio stream, ffmpeg
   converts it), and pre-select your meditations folder.
+- **Instagram post links** save every image in the post (videos in a carousel
+  are skipped), and pre-select your unsorted folder.
 - **Image URLs** are saved as-is, and pre-select nothing — you choose where each
   picture goes.
 
@@ -43,6 +45,9 @@ Copy `custom_components/youtube_download/` into your Home Assistant
      (`morning`), then any folder containing the text. Use a relative path when
      the same name appears twice — `art/morning` and `meditations/morning` are
      different places. Leave blank to always choose by hand.
+   - **Folder to pre-select for Instagram links** — defaults to `art/unsorted`,
+     matched the same way as the YouTube one. Leave blank to always choose by
+     hand.
    - **Maximum download size (MB)** — default 500.
    - **Downloads to keep in the card** — default 20. The list is in-memory only
      and starts empty after a restart.
@@ -90,8 +95,10 @@ homeassistant:
 
 The filename field is pre-filled with the video title (or the image URL's last
 path segment) and you can edit it before downloading. The extension is added for
-you. A name already in use gets ` (2)`, ` (3)` and so on appended, so
-re-downloading something never silently replaces the copy you already have.
+you. A post with several images is saved as `<name> 1`, `<name> 2` and so on;
+an Instagram post's default name is `<username> <post id>`. A name already in
+use gets ` (2)`, ` (3)` and so on appended, so re-downloading something never
+silently replaces the copy you already have.
 
 ## Services
 
@@ -101,7 +108,7 @@ Everything the card does is also available as a service.
 
 | Field | Required | Description |
 |---|---|---|
-| `url` | yes | A YouTube link, or a direct http(s) URL to an image |
+| `url` | yes | A YouTube link, an Instagram post link, or a direct http(s) URL to an image |
 | `folder` | yes | Absolute path inside a media directory, or a path relative to one |
 | `filename` | no | Filename without extension |
 
@@ -123,7 +130,8 @@ Stops a running download. Takes `job_id`, returns `{"cancelled": true|false}`.
 
 Returns a URL's details without downloading: `title`, `subtitle`, `thumbnail`,
 `suggested_filename`, etc. Takes a YouTube link, a bare video or playlist ID,
-or an image URL. A link with `list=` describes the playlist.
+an Instagram post link, or an image URL. A link with `list=` describes the
+playlist.
 
 ```yaml
 action: youtube_download.preview_url
@@ -156,7 +164,8 @@ shown by `sensor.youtube_download_yt_dlp_version`.
 | `youtube_download_failed` | A download failed |
 
 Both carry the job: `id`, `url`, `kind`, `folder`, `path`, `filename`, `size`,
-`state`, `message`.
+`state`, `message`. For an Instagram post, `path` is the first file and `paths`
+lists all of them.
 
 ```yaml
 triggers:
@@ -175,9 +184,10 @@ actions:
 - ffmpeg, which Home Assistant ships with — needed to convert YouTube audio to
   MP3
 
-Downloading a video requires that you have the right to do so. YouTube's terms
-permit downloading only where YouTube provides a download button or with the
-copyright holder's permission.
+Downloading a video or an Instagram post requires that you have the right to do
+so. YouTube's terms permit downloading only where YouTube provides a download
+button or with the copyright holder's permission, and Instagram's terms are
+similarly strict. Only public Instagram posts work; no login is used.
 
 ## Development
 

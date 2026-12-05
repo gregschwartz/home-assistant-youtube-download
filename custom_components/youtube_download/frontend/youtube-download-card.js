@@ -1,14 +1,15 @@
 /*
  * YouTube Download card
  *
- * Paste a YouTube link or an image URL, check the preview is the right thing,
- * pick the media folder, hit Download. YouTube links are saved as MP3, images
+ * Paste a YouTube link, an Instagram post link or an image URL, check the
+ * preview is the right thing, pick the media folder, hit Download. YouTube
+ * links are saved as MP3, Instagram posts save every image in the post, images
  * are saved as-is. Everything runs over the Home Assistant websocket
  * connection, so no long-lived access token is needed.
  */
 
 const DOMAIN = "youtube_download";
-const CARD_VERSION = "1.0.2";
+const CARD_VERSION = "1.1.0";
 
 const PREVIEW_DEBOUNCE_MS = 600;
 
@@ -69,6 +70,13 @@ const STYLES = `
   }
   .preview.image-preview img { width: 100%; max-width: 100%; }
   .preview.image-preview { flex-direction: column; }
+  .preview-grid {
+    display: grid; gap: 6px; width: 100%;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+  .preview .preview-grid img {
+    width: 100%; max-width: 100%; aspect-ratio: 1; object-fit: cover;
+  }
   .preview-text { flex: 1 1 auto; min-width: 0; }
   .preview-title {
     font-weight: 500; overflow-wrap: anywhere;
@@ -425,7 +433,7 @@ class YouTubeDownloadCard extends HTMLElement {
       </div>
 
       <label class="field">
-        <span>YouTube or image URL</span>
+        <span>YouTube, Instagram or image URL</span>
         <div class="field-row">
           <input id="url" type="text" spellcheck="false"
                  placeholder="https://www.youtube.com/watch?v=..."
@@ -447,7 +455,11 @@ class YouTubeDownloadCard extends HTMLElement {
           ? `<label class="field">
                <span>Filename${
                  this._preview.extension
-                   ? ` (${escapeHtml(this._preview.extension)} is added)`
+                   ? ` (${
+                       (this._preview.images || []).length > 1
+                         ? `a number and ${escapeHtml(this._preview.extension)} are added`
+                         : `${escapeHtml(this._preview.extension)} is added`
+                     })`
                    : ""
                }</span>
                <input id="filename" type="text" spellcheck="false"
@@ -499,11 +511,38 @@ class YouTubeDownloadCard extends HTMLElement {
     if (!this._preview) return "";
 
     const preview = this._preview;
-    const isImage = preview.kind === "image";
+    const images = preview.images || [];
+    const isGrid = preview.kind === "instagram" && images.length > 1;
+    // A single-image post lays out like a plain image.
+    const isImage =
+      preview.kind === "image" || (preview.kind === "instagram" && !isGrid);
     const source = isImage ? preview.image : preview.thumbnail;
+    const kindIcon = { image: "mdi:image", instagram: "mdi:instagram" }[
+      preview.kind
+    ] || "mdi:youtube";
+    const kindLabel =
+      preview.kind === "instagram"
+        ? `Instagram · ${images.length} image${images.length === 1 ? "" : "s"}`
+        : isImage
+        ? "Image"
+        : "YouTube → MP3";
 
     return `
-      <div class="preview ${isImage ? "image-preview" : ""}">
+      <div class="preview ${isImage || isGrid ? "image-preview" : ""}">
+        ${
+          isGrid
+            ? `<div class="preview-grid">${images
+                .map(
+                  (src, index) =>
+                    `<img src="${escapeHtml(src)}" loading="lazy"
+                          referrerpolicy="no-referrer"
+                          alt="${escapeHtml(
+                            `Image ${index + 1} of ${images.length} from ${preview.title}`
+                          )}">`
+                )
+                .join("")}</div>`
+            : ""
+        }
         ${
           source
             ? `<img src="${escapeHtml(source)}" alt="" referrerpolicy="no-referrer">`
@@ -511,9 +550,9 @@ class YouTubeDownloadCard extends HTMLElement {
         }
         <div class="preview-text">
           <div class="preview-kind">
-            <ha-icon icon="${isImage ? "mdi:image" : "mdi:youtube"}"
+            <ha-icon icon="${kindIcon}"
                      style="--mdc-icon-size:16px"></ha-icon>
-            ${isImage ? "Image" : "YouTube → MP3"}
+            ${escapeHtml(kindLabel)}
           </div>
           <div class="preview-title">${escapeHtml(preview.title)}</div>
           ${
@@ -770,7 +809,7 @@ window.customCards.push({
   type: "youtube-download-card",
   name: "YouTube Download",
   description:
-    "Paste a YouTube link or image URL, preview it, and save it to a media folder.",
+    "Paste a YouTube link, Instagram post (all images saved) or image URL, preview it, and save it to a media folder.",
   preview: false,
   documentationURL:
     "https://github.com/gregschwartz/home-assistant-youtube-download",

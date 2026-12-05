@@ -1,8 +1,8 @@
 """Inspect and download plain image URLs.
 
-Anything that is not a YouTube link goes through here: a straight HTTP GET with
-the shared Home Assistant session, streamed to disk so a huge file cannot be
-buffered into memory.
+Anything that is not a YouTube or Instagram link goes through here: a straight
+HTTP GET with the shared Home Assistant session, streamed to disk so a huge
+file cannot be buffered into memory.
 """
 from __future__ import annotations
 

@@ -11,6 +11,7 @@ import importlib.metadata
 import importlib.util
 import os
 import sys
+import threading
 import types
 import uuid
 from pathlib import Path
@@ -102,6 +103,8 @@ filenames = _load("filenames")
 media_folders = _load("media_folders")
 manager = _load("manager")
 youtube = _load("youtube")
+instagram = _load("instagram")
+images = _load("images")
 updater = _load("updater")
 
 
@@ -492,6 +495,7 @@ class _FakeHass:
             async_fire=lambda event, data: self.events.append(event)
         )
         self.config = types.SimpleNamespace(config_dir="/config")
+        self.loop = types.SimpleNamespace(call_soon_threadsafe=lambda func: func())
 
     async def async_add_executor_job(self, func, *args):
         return func(*args)
@@ -802,3 +806,289 @@ def test_upgrade_unwraps_yt_dlp_urllib3_patch(monkeypatch):
     updater.upgrade()
 
     assert url._PERCENT_RE is original
+
+
+# -- instagram ------------------------------------------------------------
+
+POST = "https://www.instagram.com/p/Dge3jNHCLvl/"
+
+
+@pytest.mark.parametrize(
+    ("url", "is_post", "normalized"),
+    [
+        (POST, True, POST),
+        ("https://www.instagram.com/p/Dge3jNHCLvl/?", True, POST),
+        ("https://instagram.com/p/Dge3jNHCLvl?igsh=abc&img_index=3", True, POST),
+        ("https://www.instagram.com/empire_of_future/p/Dge3jNHCLvl/", True, POST),
+        ("https://www.instagram.com/reel/Dge3jNHCLvl/?igsh=x", True, POST),
+        ("https://instagr.am/tv/Dge3jNHCLvl/", True, POST),
+        ("https://www.instagram.com/empire_of_future/", False, "https://www.instagram.com/empire_of_future/"),
+        ("https://www.instagram.com/p/", False, "https://www.instagram.com/p/"),
+        ("https://www.youtube.com/watch?v=JdachuM5sYI", False, "https://www.youtube.com/watch?v=JdachuM5sYI"),
+    ],
+)
+def test_instagram_urls(url, is_post, normalized):
+    assert instagram.is_instagram_url(url) is is_post
+    assert instagram.normalize_instagram_url(url) == normalized
+
+
+def _image(url: str) -> dict:
+    return {"formats": [], "thumbnails": [{"url": f"{url}-small"}, {"url": url}]}
+
+
+VIDEO = {"formats": [{"url": "v"}], "thumbnails": [{"url": "poster"}]}
+META = {"channel": "empire_of_future", "description": "Art by @karloferdon"}
+
+
+def test_post_from_carousel_keeps_order_and_picks_largest():
+    info = {"_type": "playlist", **META, "entries": [_image("a.webp"), _image("b.webp")]}
+
+    post = instagram.post_from_info(info, POST)
+
+    assert post == instagram.InstagramPost(
+        POST, "Dge3jNHCLvl", "empire_of_future", "Art by @karloferdon", ["a.webp", "b.webp"]
+    )
+
+
+def test_post_from_single_image_post():
+    # yt-dlp returns the entry itself (no playlist) when there is no carousel.
+    assert instagram.post_from_info({**META, **_image("a.webp")}, POST).images == ["a.webp"]
+
+
+def test_post_from_mixed_carousel_skips_videos():
+    info = {"_type": "playlist", **META, "entries": [_image("a"), VIDEO, _image("c")]}
+
+    assert instagram.post_from_info(info, POST).images == ["a", "c"]
+
+
+@pytest.mark.parametrize(
+    "info",
+    [None, {**META, **VIDEO}, {"_type": "playlist", **META, "entries": [VIDEO]}],
+)
+def test_post_without_images_is_an_error(info):
+    with pytest.raises(instagram.InstagramError, match="no images"):
+        instagram.post_from_info(info, POST)
+
+
+def test_fetch_turns_any_extractor_failure_into_instagram_error(monkeypatch):
+    class _Ydl:
+        def __init__(self, params):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get_info_extractor(self, key):
+            raise RuntimeError("Instagram sent an empty media response ... --cookies-from-browser")
+
+    monkeypatch.setattr(instagram, "_ydl", lambda: types.SimpleNamespace(YoutubeDL=_Ydl))
+
+    with pytest.raises(instagram.InstagramError, match="without a login") as err:
+        asyncio.run(instagram.async_fetch_instagram_post(_FakeHass(), POST))
+    assert "cookies" not in str(err.value)
+
+
+def test_fetch_turns_missing_yt_dlp_into_instagram_error(monkeypatch):
+    def _missing():
+        raise youtube.YouTubeError("yt-dlp is not installed")
+
+    monkeypatch.setattr(instagram, "_ydl", _missing)
+
+    with pytest.raises(instagram.InstagramError, match="not installed"):
+        asyncio.run(instagram.async_fetch_instagram_post(_FakeHass(), POST))
+
+
+def _fake_post(n: int):
+    async def fetch(hass, url):
+        return instagram.InstagramPost(url, "c", "user", "", [f"https://x/{i}.webp" for i in range(n)])
+
+    return fetch
+
+
+def _fake_image_download(tmp_path, fail_on: int | None = None, seen: list | None = None):
+    async def download(hass, url, destination, *, stem, max_bytes, progress_callback=None, cancel_event=None):
+        if seen is not None:
+            seen.append(stem)
+        if len(os.listdir(destination)) == fail_on:
+            raise images.ImageError("boom")
+        path = os.path.join(destination, f"{stem}.webp")
+        Path(path).write_bytes(b"1234")
+        progress_callback(1.0, 4, 4)
+        return images.ImageResult(path=path, bytes_downloaded=4, final_url=url)
+
+    return download
+
+
+def _download_post(monkeypatch, tmp_path, n: int, fail_on: int | None = None, **kwargs):
+    stems: list[str] = []
+    calls: list[tuple] = []
+    monkeypatch.setattr(instagram, "async_fetch_instagram_post", _fake_post(n))
+    monkeypatch.setattr(instagram, "async_download_image", _fake_image_download(tmp_path, fail_on, stems))
+    return asyncio.run(
+        instagram.async_download_instagram(
+            _FakeHass(), POST, str(tmp_path), stem="s", max_bytes=10,
+            progress_callback=lambda *args: calls.append(args), **kwargs,
+        )
+    ), stems, calls
+
+
+def test_download_names_one_image_plainly_and_several_by_number(monkeypatch, tmp_path):
+    _, stems, _ = _download_post(monkeypatch, tmp_path, 1)
+    assert stems == ["s"]
+
+    (tmp_path / "many").mkdir()
+    result, stems, calls = _download_post(monkeypatch, tmp_path / "many", 3)
+    assert stems == ["s 1", "s 2", "s 3"]
+    assert result.bytes_downloaded == 12 and len(result.paths) == 3
+    assert [round(c[0], 2) for c in calls] == [0.33, 0.67, 1.0]
+    assert calls[1][3] == "Image 2 of 3"
+
+
+def test_failed_download_removes_the_images_already_saved(monkeypatch, tmp_path):
+    with pytest.raises(images.ImageError):
+        _download_post(monkeypatch, tmp_path, 3, fail_on=1)
+
+    assert os.listdir(tmp_path) == []
+
+
+def test_cancelled_download_removes_the_images_already_saved(monkeypatch, tmp_path):
+    event = threading.Event()
+    seen: list[str] = []
+    monkeypatch.setattr(instagram, "async_fetch_instagram_post", _fake_post(3))
+    inner = _fake_image_download(tmp_path, None, seen)
+
+    async def download(*args, **kwargs):
+        result = await inner(*args, **kwargs)
+        event.set()
+        return result
+
+    monkeypatch.setattr(instagram, "async_download_image", download)
+
+    with pytest.raises(instagram.InstagramError, match="Cancelled"):
+        asyncio.run(
+            instagram.async_download_instagram(
+                _FakeHass(), POST, str(tmp_path), stem="s", max_bytes=10, cancel_event=event
+            )
+        )
+
+    assert os.listdir(tmp_path) == [] and seen == ["s 1"]
+
+
+def _run_instagram_job(monkeypatch, tmp_path, n: int, fail_on: int | None = None):
+    mgr = manager.DownloadManager(_FakeHass(), types.SimpleNamespace(entry_id="e", data={}, options={}))
+    monkeypatch.setattr(instagram, "async_fetch_instagram_post", _fake_post(n))
+    monkeypatch.setattr(instagram, "async_download_image", _fake_image_download(tmp_path, fail_on))
+    monkeypatch.setattr(manager, "async_download_instagram", instagram.async_download_instagram)
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(manager.asyncio, "sleep", no_sleep)
+    job = manager.DownloadJob(
+        id="j", url=POST, kind=const.KIND_INSTAGRAM, title="t", folder=str(tmp_path)
+    )
+    mgr._jobs[job.id] = job
+    asyncio.run(mgr._async_run(job, "t", str(tmp_path)))
+    return job, mgr
+
+
+def test_instagram_job_saves_every_image(monkeypatch, tmp_path):
+    job, mgr = _run_instagram_job(monkeypatch, tmp_path, 3)
+
+    assert job.state == const.STATE_COMPLETED
+    assert job.paths == sorted(str(tmp_path / f"t {i}.webp") for i in (1, 2, 3))
+    assert job.path == job.paths[0]
+    assert job.filename is None
+    assert job.message == "Saved 3 images"
+    assert job.size == 12
+    assert mgr._inflight == 0 and mgr._idle.is_set()
+
+
+def test_instagram_job_failure_leaves_no_partial_files_after_the_retry(monkeypatch, tmp_path):
+    job, _ = _run_instagram_job(monkeypatch, tmp_path, 3, fail_on=1)
+
+    assert job.state == const.STATE_FAILED
+    assert job.error == "boom"
+    assert os.listdir(tmp_path) == []
+
+
+def test_single_file_jobs_fill_paths(monkeypatch):
+    job, _, _, _ = _run_download(monkeypatch, [], ("1", "1"))
+
+    assert job.paths == ["/media/x.mp3"] and job.filename == "x.mp3"
+    assert job.message == "Saved as x.mp3"
+
+
+def test_progress_prefers_a_ready_made_message():
+    mgr = manager.DownloadManager(_FakeHass(), types.SimpleNamespace(entry_id="e", data={}, options={}))
+    job = _job()
+    report = mgr._make_progress_callback(job)
+
+    report(0.5, 2048, 4096)
+    assert job.message == "2.0 KB of 4.0 KB"
+    report(1.0, 2048, None, "Image 3 of 20")
+    assert job.message == "Image 3 of 20"
+
+
+def test_classify_prefers_instagram_over_a_plain_image():
+    mgr = manager.DownloadManager(_FakeHass(), types.SimpleNamespace(entry_id="e", data={}, options={}))
+
+    assert mgr.classify(POST) == const.KIND_INSTAGRAM
+    assert mgr.classify("https://example.com/a.jpg") == const.KIND_IMAGE
+    with pytest.raises(manager.DownloadError, match="Instagram"):
+        mgr.classify("ftp://example.com/a")
+
+
+def test_instagram_preview(monkeypatch):
+    long_caption = "Art  by\n@karloferdon " + "x" * 100
+    folders = [
+        {"path": "/media/art/holidays/Christmas/unsorted", "label": "art/holidays/Christmas/unsorted", "source": "local"},
+        {"path": "/media/art/unsorted", "label": "art/unsorted", "source": "local"},
+    ]
+
+    async def list_folders(hass):
+        return folders
+
+    async def fetch(hass, url):
+        assert url == POST
+        return instagram.InstagramPost(
+            url, "Dge3jNHCLvl", "empire_of_future", long_caption,
+            ["https://cdn/a.webp?sig=1", "https://cdn/b.webp"],
+        )
+
+    monkeypatch.setattr(manager, "async_list_media_folders", list_folders)
+    monkeypatch.setattr(manager, "async_fetch_instagram_post", fetch)
+    mgr = manager.DownloadManager(_FakeHass(), types.SimpleNamespace(entry_id="e", data={}, options={}))
+
+    preview = asyncio.run(mgr.async_preview(POST + "?igsh=abc"))
+
+    subtitle = preview.pop("subtitle")
+    assert subtitle.startswith("2 images \u00b7 Art by @karloferdon xxx") and subtitle.endswith("\u2026")
+    assert len(subtitle.split(" \u00b7 ")[1]) <= 80
+    assert preview == {
+        "kind": "instagram", "url": POST, "title": "@empire_of_future",
+        "thumbnail": None, "image": "https://cdn/a.webp?sig=1",
+        "images": ["https://cdn/a.webp?sig=1", "https://cdn/b.webp"],
+        "extension": ".webp", "suggested_filename": "empire_of_future Dge3jNHCLvl",
+        "suggested_folder": "/media/art/unsorted",
+    }
+
+
+def test_instagram_preview_subtitle_without_caption(monkeypatch):
+    async def list_folders(hass):
+        return []
+
+    async def fetch(hass, url):
+        return instagram.InstagramPost(url, "c", "u", "", ["https://cdn/a.webp"])
+
+    monkeypatch.setattr(manager, "async_list_media_folders", list_folders)
+    monkeypatch.setattr(manager, "async_fetch_instagram_post", fetch)
+    mgr = manager.DownloadManager(_FakeHass(), types.SimpleNamespace(entry_id="e", data={}, options={}))
+
+    preview = asyncio.run(mgr.async_preview(POST))
+
+    assert preview["subtitle"] == "1 image"
+    assert preview["suggested_folder"] is None

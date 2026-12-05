@@ -1,4 +1,4 @@
-"""YouTube Download - paste a YouTube or image URL, file it in your media folders."""
+"""YouTube Download - paste a YouTube, Instagram or image URL, file it in your media folders."""
 from __future__ import annotations
 
 import logging
@@ -163,7 +163,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         return
 
     async def _download_url(call: ServiceCall) -> dict[str, Any]:
-        """Download a YouTube or image URL into a media folder."""
+        """Download a YouTube, Instagram or image URL into a media folder."""
         manager = _get_manager(hass)
         try:
             job = await manager.async_start_download(

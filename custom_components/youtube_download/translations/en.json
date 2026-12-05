@@ -3,14 +3,16 @@
     "step": {
       "user": {
         "title": "YouTube Download",
-        "description": "Downloads land in Home Assistant's media directories. YouTube links are saved as MP3; image URLs are saved as-is.",
+        "description": "Downloads land in Home Assistant's media directories. YouTube links are saved as MP3; Instagram post links save every image in the post; image URLs are saved as-is.",
         "data": {
           "preferred_folder": "Folder to pre-select for YouTube links",
+          "instagram_folder": "Folder to pre-select for Instagram links",
           "max_download_mb": "Maximum download size (MB)",
           "max_history": "Downloads to keep in the card"
         },
         "data_description": {
           "preferred_folder": "Matched against folder names, case-insensitively. Leave blank to always choose manually.",
+          "instagram_folder": "Matched against folder paths, case-insensitively; use a path like art/unsorted to be exact. Leave blank to always choose manually.",
           "max_download_mb": "Anything larger is abandoned part-way.",
           "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts."
         }
@@ -26,11 +28,13 @@
         "title": "YouTube Download",
         "data": {
           "preferred_folder": "Folder to pre-select for YouTube links",
+          "instagram_folder": "Folder to pre-select for Instagram links",
           "max_download_mb": "Maximum download size (MB)",
           "max_history": "Downloads to keep in the card"
         },
         "data_description": {
           "preferred_folder": "Matched against folder names, case-insensitively. Leave blank to always choose manually.",
+          "instagram_folder": "Matched against folder paths, case-insensitively; use a path like art/unsorted to be exact. Leave blank to always choose manually.",
           "max_download_mb": "Anything larger is abandoned part-way.",
           "max_history": "Older finished downloads drop off the list. Nothing is kept across restarts."
         }
@@ -40,11 +44,11 @@
   "services": {
     "download_url": {
       "name": "Download URL",
-      "description": "Download a YouTube video as MP3, or an image, into one of Home Assistant's media folders.",
+      "description": "Download a YouTube video as MP3, an Instagram post's images (videos are skipped), or an image, into one of Home Assistant's media folders.",
       "fields": {
         "url": {
           "name": "URL",
-          "description": "A YouTube link, or a direct http(s) URL to an image."
+          "description": "A YouTube link, an Instagram post link (every image is saved), or a direct http(s) URL to an image."
         },
         "folder": {
           "name": "Folder",
@@ -72,11 +76,11 @@
     },
     "preview_url": {
       "name": "Preview URL",
-      "description": "Return a YouTube video's or playlist's title, uploader and thumbnail (or an image URL's details) without downloading. Accepts bare video/playlist IDs.",
+      "description": "Return a YouTube video's or playlist's title, uploader and thumbnail (or an Instagram post's images, or an image URL's details) without downloading. Accepts bare video/playlist IDs.",
       "fields": {
         "url": {
           "name": "URL",
-          "description": "A YouTube link, video ID, playlist ID, or image URL."
+          "description": "A YouTube link, video ID, playlist ID, Instagram post link, or image URL."
         }
       }
     },
